@@ -1,0 +1,12 @@
+# Derleme ciktilari
+bin/
+obj/
+# Visual Studio
+.vs/
+*.user
+*.suo
+# Gelistirme ayarlari
+appsettings.Development.json
+# Isletim sistemi
+Thumbs.db
+.DS_Store

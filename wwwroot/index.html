@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teknik Servis ve Tamir Takip Sistemi</title>
+<style>
+ body{font-family:Segoe UI,Arial,sans-serif;margin:20px;color:#222}
+ h1{color:#1F3A5F} h2{margin-top:28px;color:#2E6F95}
+ table{border-collapse:collapse;width:100%;margin-top:8px} th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:14px}
+ th{background:#2E6F95;color:#fff} button{margin:1px;padding:4px 8px;cursor:pointer}
+ select,input{padding:4px;margin-right:8px} #msg{padding:8px;margin:10px 0;border-radius:4px;display:none}
+ .ok{background:#d1e7dd;display:block!important} .err{background:#f8d7da;display:block!important}
+ .bar{background:#eef3f8;padding:10px;border-radius:4px}
+</style></head><body>
+<h1>Teknik Servis ve Tamir Takip Sistemi</h1>
+<div id="msg"></div>
+
+<div class="bar">
+ Islemi yapan teknisyen: <select id="tech"></select>
+ Servis gorevlisi: <select id="clerk"></select>
+</div>
+
+<h2>Yeni servis talebi (FR-01)</h2>
+<select id="cust"></select><select id="dev"></select>
+<input id="fault" placeholder="Ariza aciklamasi" size="40"><button id="btnNew">Talep ac</button>
+
+<h2>Servis talepleri</h2>
+<table id="reqs"></table>
+
+<h2>Rapor: filtreli talep listesi (FR-09, FR-10)</h2>
+<div class="bar">
+ Durum: <select id="rSt"></select>
+ Teknisyen: <select id="rTech"></select>
+ Baslangic: <input type="date" id="rFrom">
+ Bitis: <input type="date" id="rTo">
+ <button id="btnReport">Filtrele</button>
+</div>
+<p id="rCount"></p>
+<table id="rres"></table>
+
+<h2>Listeler (FR-08)</h2>
+<button id="btnOpen">Secili teknisyenin acik talepleri</button>
+<button id="btnPending">Musteri karari bekleyen teklifler</button>
+<table id="list"></table>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let lookup;
+
+function show(text, isErr){ const m=$('msg'); m.textContent=text; m.className=isErr?'err':'ok'; }
+
+async function api(method, url, body){
+  const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body: body===undefined?undefined:JSON.stringify(body)});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok){ show(data.error || 'Hata olustu', true); return null; }
+  return data;
+}
+
+function fill(sel, rows, valKey, textFn){
+  sel.innerHTML = rows.map(r=>`<option value="${esc(r[valKey])}">${esc(textFn(r))}</option>`).join('');
+}
+
+async function init(){
+  lookup = await api('GET','/api/lookup'); if(!lookup) return;
+  fill($('cust'), lookup.customers, 'customer_id', r=>r.full_name);
+  fill($('tech'), lookup.staff.filter(s=>s.role==='TEKNISYEN'), 'staff_id', r=>r.full_name+(r.is_active?'':' (pasif)'));
+  fill($('clerk'), lookup.staff.filter(s=>s.role==='SERVIS_GOREVLISI'), 'staff_id', r=>r.full_name);
+  $('cust').onchange = filterDevices; filterDevices(); load(); initReport();
+}
+function filterDevices(){
+  fill($('dev'), lookup.devices.filter(d=>d.customer_id==$('cust').value), 'device_id', r=>r.brand_model);
+}
+
+const buttons = {
+ ACILDI:[['assign','Ata']], ATANDI:[['inspect','Incele']], INCELEMEDE:[['quote','Teklif hazirla']],
+ TEKLIF_BEKLIYOR:[['accept','Kabul'],['reject','Ret'],['start','Onarimi baslat']],
+ TEKLIF_KABUL:[['start','Onarimi baslat']], REDDEDILDI:[['start','Onarimi baslat']],
+ ONARIMDA:[['complete','Tamamla']], TAMAMLANDI:[['deliver','Teslim et']]
+};
+
+async function load(){
+  const rows = await api('GET','/api/requests'); if(!rows) return;
+  $('reqs').innerHTML = '<tr><th>No</th><th>Musteri</th><th>Cihaz</th><th>Ariza</th><th>Durum</th><th>Teknisyen</th><th>Teklif</th><th>Islem</th></tr>' +
+   rows.map(r=>`<tr><td>${r.request_id}</td><td>${esc(r.customer)}</td><td>${esc(r.device)}</td><td>${esc(r.fault_desc)}</td>
+    <td><b>${esc(r.status)}</b></td><td>${esc(r.technician)}</td><td>${r.amount_tl==null?'':esc(r.amount_tl)+' TL ('+esc(r.quote_status)+')'}</td>
+    <td>${(buttons[r.status]||[]).map(b=>`<button onclick="act(${r.request_id},'${b[0]}')">${b[1]}</button>`).join('')}</td></tr>`).join('');
+}
+
+async function act(id, kind){
+  const tech=+$('tech').value, clerk=+$('clerk').value; let res;
+  if(kind==='assign') res=await api('POST',`/api/requests/${id}/assign`,{technicianId:tech});
+  else if(kind==='inspect'){ const note=prompt('Inceleme notu:'); if(note===null) return;
+    res=await api('POST',`/api/requests/${id}/inspect`,{technicianId:tech,note}); }
+  else if(kind==='quote'){
+    const amount=prompt('Teklif tutari (TL):'); if(amount===null) return;
+    const desc=prompt('Aciklama:'); if(desc===null) return;
+    const d=new Date(); d.setDate(d.getDate()+7);
+    const valid=prompt('Gecerlilik tarihi (YYYY-AA-GG):', d.toISOString().slice(0,10)); if(valid===null) return;
+    res=await api('POST',`/api/requests/${id}/quote`,{technicianId:tech, amount:parseFloat(String(amount).replace(',','.'))||0, description:desc, validUntil:valid}); }
+  else if(kind==='accept'||kind==='reject') res=await api('POST',`/api/requests/${id}/decision`,{accept:kind==='accept'});
+  else if(kind==='start') res=await api('POST',`/api/requests/${id}/repair/start`,{});
+  else if(kind==='complete') res=await api('POST',`/api/requests/${id}/repair/complete`,{});
+  else if(kind==='deliver') res=await api('POST',`/api/requests/${id}/repair/deliver`,{staffId:clerk});
+  if(res){ show('Islem basarili.'); load(); }
+}
+
+$('btnNew').onclick = async ()=>{
+  const res = await api('POST','/api/requests',{customerId:+$('cust').value, deviceId:+$('dev').value, faultDesc:$('fault').value});
+  if(res){ show('Talep acildi.'); $('fault').value=''; load(); }
+};
+function renderList(rows){
+  if(!rows||!rows.length){ $('list').innerHTML='<tr><td>Kayit yok</td></tr>'; return; }
+  const keys=Object.keys(rows[0]);
+  $('list').innerHTML='<tr>'+keys.map(k=>`<th>${esc(k)}</th>`).join('')+'</tr>'+rows.map(r=>'<tr>'+keys.map(k=>`<td>${esc(r[k])}</td>`).join('')+'</tr>').join('');
+}
+$('btnOpen').onclick = async ()=> renderList(await api('GET',`/api/technicians/${$('tech').value}/open-requests`));
+$('btnPending').onclick = async ()=> renderList(await api('GET','/api/quotes/pending'));
+const STATUSES=['ACILDI','ATANDI','INCELEMEDE','TEKLIF_BEKLIYOR','TEKLIF_KABUL','ONARIMDA','TAMAMLANDI','TESLIM_EDILDI','REDDEDILDI'];
+function initReport(){
+  $('rSt').innerHTML='<option value="">Tumu</option>'+STATUSES.map(s=>`<option value="${s}">${s}</option>`).join('');
+  $('rTech').innerHTML='<option value="">Tumu</option>'+lookup.staff.filter(s=>s.role==='TEKNISYEN')
+    .map(s=>`<option value="${esc(s.staff_id)}">${esc(s.full_name)}</option>`).join('');
+}
+$('btnReport').onclick = async ()=>{
+  const q=new URLSearchParams();
+  if($('rSt').value) q.set('status',$('rSt').value);
+  if($('rTech').value) q.set('technicianId',$('rTech').value);
+  if($('rFrom').value) q.set('from',$('rFrom').value);
+  if($('rTo').value) q.set('to',$('rTo').value);
+  const res=await api('GET','/api/reports/requests?'+q.toString());
+  if(!res){ $('rCount').textContent=''; $('rres').innerHTML=''; return; }
+  show('Rapor hazirlandi.');
+  $('rCount').innerHTML='<b>Toplam: '+esc(res.count)+'</b>'+(res.count===0?' (eslesen kayit yok)':'');
+  if(res.count===0){ $('rres').innerHTML=''; return; }
+  const keys=Object.keys(res.items[0]);
+  $('rres').innerHTML='<tr>'+keys.map(k=>`<th>${esc(k)}</th>`).join('')+'</tr>'+
+    res.items.map(r=>'<tr>'+keys.map(k=>`<td>${esc(r[k])}</td>`).join('')+'</tr>').join('');
+};
+init();
+</script></body></html>
