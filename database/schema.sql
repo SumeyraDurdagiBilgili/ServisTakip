@@ -1,5 +1,4 @@
 -- schema.sql : Teknik Servis ve Tamir Takip Sistemi (Microsoft SQL Server / T-SQL)
--- SSMS'te tamamini calistirin (F5). Veritabani sifirdan olusturulur; tekrar calistirilabilir.
 USE master;
 GO
 IF DB_ID('ServisDB') IS NOT NULL

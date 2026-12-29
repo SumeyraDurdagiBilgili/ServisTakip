@@ -1,4 +1,4 @@
--- seed.sql : demo verisi. schema.sql'den SONRA calistirin (SSMS'te tamamini secip F5).
+
 USE ServisDB;
 GO
 INSERT INTO customer (full_name, phone, email) VALUES
